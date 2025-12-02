@@ -3,6 +3,123 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
+  const loginBtn = document.getElementById("login-btn");
+  const logoutBtn = document.getElementById("logout-btn");
+  const loginModal = document.getElementById("login-modal");
+  const loginForm = document.getElementById("login-form");
+  const loginMessage = document.getElementById("login-message");
+  const loggedInUser = document.getElementById("logged-in-user");
+  const closeBtn = document.querySelector(".close");
+
+  let currentToken = localStorage.getItem("authToken") || null;
+  let currentUsername = localStorage.getItem("username") || null;
+
+  // Update UI based on authentication status
+  function updateAuthUI() {
+    if (currentToken) {
+      loginBtn.classList.add("hidden");
+      logoutBtn.classList.remove("hidden");
+      loggedInUser.textContent = `Logged in as: ${currentUsername}`;
+      loggedInUser.classList.remove("hidden");
+      // Show all delete buttons
+      document.querySelectorAll(".delete-btn").forEach((btn) => {
+        btn.style.display = "inline";
+      });
+    } else {
+      loginBtn.classList.remove("hidden");
+      logoutBtn.classList.add("hidden");
+      loggedInUser.classList.add("hidden");
+      // Hide all delete buttons
+      document.querySelectorAll(".delete-btn").forEach((btn) => {
+        btn.style.display = "none";
+      });
+    }
+  }
+
+  // Login button click
+  loginBtn.addEventListener("click", () => {
+    loginModal.classList.remove("hidden");
+  });
+
+  // Close modal
+  closeBtn.addEventListener("click", () => {
+    loginModal.classList.add("hidden");
+  });
+
+  // Login form submission
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+
+    try {
+      const response = await fetch(
+        `/login?username=${encodeURIComponent(username)}&password=${encodeURIComponent(
+          password
+        )}`,
+        { method: "POST" }
+      );
+
+      const result = await response.json();
+
+      if (response.ok) {
+        currentToken = result.token;
+        currentUsername = result.username;
+        localStorage.setItem("authToken", currentToken);
+        localStorage.setItem("username", currentUsername);
+
+        loginMessage.textContent = result.message;
+        loginMessage.className = "success";
+        loginMessage.classList.remove("hidden");
+
+        loginForm.reset();
+        updateAuthUI();
+        fetchActivities();
+
+        setTimeout(() => {
+          loginModal.classList.add("hidden");
+          loginMessage.classList.add("hidden");
+        }, 2000);
+      } else {
+        loginMessage.textContent = result.detail || "Login failed";
+        loginMessage.className = "error";
+        loginMessage.classList.remove("hidden");
+      }
+    } catch (error) {
+      loginMessage.textContent = "Failed to login. Please try again.";
+      loginMessage.className = "error";
+      loginMessage.classList.remove("hidden");
+      console.error("Error logging in:", error);
+    }
+  });
+
+  // Logout button click
+  logoutBtn.addEventListener("click", async () => {
+    try {
+      await fetch(`/logout?token=${encodeURIComponent(currentToken)}`, {
+        method: "POST",
+      });
+
+      currentToken = null;
+      currentUsername = null;
+      localStorage.removeItem("authToken");
+      localStorage.removeItem("username");
+
+      updateAuthUI();
+      fetchActivities();
+
+      messageDiv.textContent = "Logged out successfully";
+      messageDiv.className = "success";
+      messageDiv.classList.remove("hidden");
+
+      setTimeout(() => {
+        messageDiv.classList.add("hidden");
+      }, 3000);
+    } catch (error) {
+      console.error("Error logging out:", error);
+    }
+  });
 
   // Function to fetch activities from API
   async function fetchActivities() {
@@ -21,7 +138,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const spotsLeft =
           details.max_participants - details.participants.length;
 
-        // Create participants HTML with delete icons instead of bullet points
+        // Create participants HTML with delete icons only for authenticated users
         const participantsHTML =
           details.participants.length > 0
             ? `<div class="participants-section">
@@ -30,7 +147,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${details.participants
                   .map(
                     (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}" style="display: ${
+                        currentToken ? "inline" : "none"
+                      };">❌</button></li>`
                   )
                   .join("")}
               </ul>
@@ -73,11 +192,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const activity = button.getAttribute("data-activity");
     const email = button.getAttribute("data-email");
 
+    if (!currentToken) {
+      messageDiv.textContent = "Please log in as a teacher to unregister students";
+      messageDiv.className = "error";
+      messageDiv.classList.remove("hidden");
+      return;
+    }
+
     try {
       const response = await fetch(
         `/activities/${encodeURIComponent(
           activity
-        )}/unregister?email=${encodeURIComponent(email)}`,
+        )}/unregister?email=${encodeURIComponent(email)}&token=${encodeURIComponent(
+          currentToken
+        )}`,
         {
           method: "DELETE",
         }
@@ -156,5 +284,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Initialize app
+  updateAuthUI();
   fetchActivities();
 });

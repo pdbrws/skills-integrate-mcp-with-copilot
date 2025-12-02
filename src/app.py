@@ -5,11 +5,12 @@ A super simple FastAPI application that allows students to view and sign up
 for extracurricular activities at Mergington High School.
 """
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
 import os
 from pathlib import Path
+import json
 
 app = FastAPI(title="Mergington High School API",
               description="API for viewing and signing up for extracurricular activities")
@@ -18,6 +19,20 @@ app = FastAPI(title="Mergington High School API",
 current_dir = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=os.path.join(Path(__file__).parent,
           "static")), name="static")
+
+# Load teacher credentials from JSON file
+def load_teachers():
+    teachers_file = os.path.join(Path(__file__).parent, "teachers.json")
+    try:
+        with open(teachers_file, "r") as f:
+            data = json.load(f)
+            return {teacher["username"]: teacher["password"] for teacher in data.get("teachers", [])}
+    except FileNotFoundError:
+        return {}
+
+# In-memory authentication tokens
+authenticated_sessions = {}
+teachers = load_teachers()
 
 # In-memory activity database
 activities = {
@@ -83,13 +98,39 @@ def root():
     return RedirectResponse(url="/static/index.html")
 
 
+@app.post("/login")
+def login(username: str = Query(...), password: str = Query(...)):
+    """Authenticate a teacher and return a session token"""
+    if username not in teachers or teachers[username] != password:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    
+    # Generate a simple session token (in production, use JWT)
+    token = f"{username}_{os.urandom(16).hex()}"
+    authenticated_sessions[token] = username
+    return {"token": token, "username": username, "message": "Logged in successfully"}
+
+
+@app.post("/logout")
+def logout(token: str = Query(...)):
+    """Log out a teacher by invalidating their session token"""
+    if token in authenticated_sessions:
+        del authenticated_sessions[token]
+        return {"message": "Logged out successfully"}
+    raise HTTPException(status_code=400, detail="Invalid or expired token")
+
+
+def verify_admin(token: str = Query(None)) -> bool:
+    """Verify if a token belongs to an authenticated teacher"""
+    return token is not None and token in authenticated_sessions
+
+
 @app.get("/activities")
 def get_activities():
     return activities
 
 
 @app.post("/activities/{activity_name}/signup")
-def signup_for_activity(activity_name: str, email: str):
+def signup_for_activity(activity_name: str, email: str = Query(...)):
     """Sign up a student for an activity"""
     # Validate activity exists
     if activity_name not in activities:
@@ -111,8 +152,12 @@ def signup_for_activity(activity_name: str, email: str):
 
 
 @app.delete("/activities/{activity_name}/unregister")
-def unregister_from_activity(activity_name: str, email: str):
-    """Unregister a student from an activity"""
+def unregister_from_activity(activity_name: str, email: str = Query(...), token: str = Query(None)):
+    """Unregister a student from an activity (requires teacher authentication)"""
+    # Only teachers can unregister students
+    if not verify_admin(token):
+        raise HTTPException(status_code=401, detail="Teacher authentication required. Please log in.")
+    
     # Validate activity exists
     if activity_name not in activities:
         raise HTTPException(status_code=404, detail="Activity not found")
